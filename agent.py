@@ -1,7 +1,7 @@
-# agent.py
 from collections import deque
 import heapq
 import math
+from logic_engine import KnowledgeBase
 
 class SimpleReflexAgent:
     """A simple reflex agent using purely condition-action rules."""
@@ -74,6 +74,13 @@ class SearchAgent:
         self.heuristic_type = heuristic
         self.current_pos = (0, 0)
 
+        # Part 3: Knowledge Base instantiation and Domain Safety Rules
+        self.kb = KnowledgeBase()
+        # Rule 1: TargetVisible ∧ HasDust ⇒ SafeToEngage
+        self.kb.tell_rule(['TargetVisible', 'HasDust'], 'SafeToEngage')
+        # Rule 2: SafeToEngage ∧ BloodseekerMissing ⇒ Retreat
+        self.kb.tell_rule(['SafeToEngage', 'BloodseekerMissing'], 'Retreat')
+
     def manhattan_distance(self, pos, goal):
         """Calculates distance using h(n) = |x_1 - x_2| + |y_1 - y_2| and returns an integer value."""
         return int(abs(pos[0] - goal[0]) + abs(pos[1] - goal[1]))
@@ -139,11 +146,12 @@ class SearchAgent:
                     heapq.heappush(frontier, (new_cost, child, path + [action]))
         return []
 
-    def astar_search(self, start_pos, goal_pos, walls, grid_size, heuristic_type='manhattan'):
+    def astar_search(self, start_pos, goal_pos, walls, grid_size, heuristic_type='manhattan', tile_percepts=None):
         """
         A* Search algorithm:
         f(n) = g(n) + h(n)
         Priority queue tuple format: (f_cost, g_cost, current_pos, path_taken)
+        Integrates Knowledge Base to validate logical feasibility before expanding neighbors.
         """
         # Handle case where walls and grid_size might be inverted by caller
         if isinstance(walls, tuple) and len(walls) == 2 and isinstance(grid_size, (list, set)):
@@ -183,6 +191,22 @@ class SearchAgent:
                 nx, ny = x + dx, y + dy
                 neighbor = (nx, ny)
                 if 0 <= nx < w and 0 <= ny < h and neighbor not in walls_set and neighbor not in reached_states:
+                    # Step 3.2: Consult Knowledge Base before adding neighbor to open_list (pq)
+                    self.kb.clear_facts()
+
+                    # Feed current percepts for that specific tile into the KB
+                    if tile_percepts:
+                        percept_list = tile_percepts(neighbor) if callable(tile_percepts) else tile_percepts.get(neighbor, [])
+                        for fact in percept_list:
+                            self.kb.tell_fact(fact)
+
+                    # Run forward chaining inference
+                    self.kb.forward_chain()
+
+                    # If 'Retreat' is deduced, mark tile as Infeasible and skip it
+                    if 'Retreat' in self.kb.facts:
+                        continue
+
                     g_new = g_cost + 1
                     h_new = get_h(neighbor)
                     f_new = g_new + h_new
@@ -213,7 +237,8 @@ class SearchAgent:
                 self.plan = self.ucs_search(start_pos, closest_food, grid_size, walls)
             elif self.active_algo == 'AStar':
                 heuristic_type = getattr(self, 'heuristic_type', 'manhattan')
-                path = self.astar_search(start_pos, closest_food, walls, grid_size, heuristic_type=heuristic_type)
+                tile_percepts = percept.get('tile_percepts', None)
+                path = self.astar_search(start_pos, closest_food, walls, grid_size, heuristic_type=heuristic_type, tile_percepts=tile_percepts)
                 if path:
                     self.plan = path + ['suck']
                 elif start_pos == closest_food:
