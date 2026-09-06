@@ -1,6 +1,7 @@
 # agent.py
 from collections import deque
 import heapq
+import math
 
 class SimpleReflexAgent:
     """A simple reflex agent using purely condition-action rules."""
@@ -66,12 +67,21 @@ class ModelBasedAgent:
         return action
 
 class SearchAgent:
-    """An agent that plans its path using BFS, DFS, or UCS before taking an action."""
-    def __init__(self):
+    """An agent that plans its path using BFS, DFS, UCS, or A* before taking an action."""
+    def __init__(self, algo='AStar', heuristic='manhattan'):
         self.plan = []
-        self.active_algo = 'BFS'
+        self.active_algo = algo
+        self.heuristic_type = heuristic
         self.current_pos = (0, 0)
-        
+
+    def manhattan_distance(self, pos, goal):
+        """Calculates distance using h(n) = |x_1 - x_2| + |y_1 - y_2| and returns an integer value."""
+        return int(abs(pos[0] - goal[0]) + abs(pos[1] - goal[1]))
+
+    def euclidean_distance(self, pos, goal):
+        """Calculates straight-line distance using h(n) = sqrt((x_1 - x_2)^2 + (y_1 - y_2)^2)."""
+        return float(math.sqrt((pos[0] - goal[0]) ** 2 + (pos[1] - goal[1]) ** 2))
+
     def _get_neighbors(self, pos, grid_size, walls):
         x, y = pos
         w, h = grid_size
@@ -83,6 +93,8 @@ class SearchAgent:
         return neighbors
 
     def bfs_search(self, start, goal, grid_size, walls):
+        if isinstance(grid_size, (list, set)) and isinstance(walls, tuple) and len(walls) == 2:
+            walls, grid_size = grid_size, walls
         frontier = deque([(start, [])])
         reached = set([start])
         while frontier:
@@ -96,6 +108,8 @@ class SearchAgent:
         return []
 
     def dfs_search(self, start, goal, grid_size, walls):
+        if isinstance(grid_size, (list, set)) and isinstance(walls, tuple) and len(walls) == 2:
+            walls, grid_size = grid_size, walls
         frontier = [(start, [])]
         reached = set([start])
         while frontier:
@@ -109,6 +123,8 @@ class SearchAgent:
         return []
 
     def ucs_search(self, start, goal, grid_size, walls):
+        if isinstance(grid_size, (list, set)) and isinstance(walls, tuple) and len(walls) == 2:
+            walls, grid_size = grid_size, walls
         frontier = []
         heapq.heappush(frontier, (0, start, []))
         reached = {start: 0}
@@ -123,16 +139,68 @@ class SearchAgent:
                     heapq.heappush(frontier, (new_cost, child, path + [action]))
         return []
 
+    def astar_search(self, start_pos, goal_pos, walls, grid_size, heuristic_type='manhattan'):
+        """
+        A* Search algorithm:
+        f(n) = g(n) + h(n)
+        Priority queue tuple format: (f_cost, g_cost, current_pos, path_taken)
+        """
+        # Handle case where walls and grid_size might be inverted by caller
+        if isinstance(walls, tuple) and len(walls) == 2 and isinstance(grid_size, (list, set)):
+            grid_size, walls = walls, grid_size
+
+        walls_set = set(walls)
+        w, h = grid_size
+
+        def get_h(pos):
+            if heuristic_type == 'euclidean':
+                return self.euclidean_distance(pos, goal_pos)
+            return self.manhattan_distance(pos, goal_pos)
+
+        # Initialize priority queue and reached states
+        pq = []
+        reached_states = set()
+
+        # Push initial state: (f_cost, g_cost, current_pos, path_taken)
+        start_g = 0
+        start_h = get_h(start_pos)
+        start_f = start_g + start_h
+        heapq.heappush(pq, (start_f, start_g, start_pos, []))
+
+        while pq:
+            f_cost, g_cost, current_pos, path_taken = heapq.heappop(pq)
+
+            if current_pos in reached_states:
+                continue
+
+            if current_pos == goal_pos:
+                return path_taken
+
+            reached_states.add(current_pos)
+
+            x, y = current_pos
+            for action, (dx, dy) in [('Up', (0, 1)), ('Down', (0, -1)), ('Left', (-1, 0)), ('Right', (1, 0))]:
+                nx, ny = x + dx, y + dy
+                neighbor = (nx, ny)
+                if 0 <= nx < w and 0 <= ny < h and neighbor not in walls_set and neighbor not in reached_states:
+                    g_new = g_cost + 1
+                    h_new = get_h(neighbor)
+                    f_new = g_new + h_new
+                    heapq.heappush(pq, (f_new, g_new, neighbor, path_taken + [action]))
+
+        return []
+
     def sense_and_act(self, percept: dict) -> str:
         if not self.plan:
-            all_food = percept['all_food']
+            all_food = percept.get('all_food', [])
+            remaining_food = percept.get('remaining_food', len(all_food))
             if not all_food:
                 return 'Stay'
             
             start_pos = percept.get('agent_pos', self.current_pos)
             
-            # Find closest food
-            closest_food = min(all_food, key=lambda f: abs(f[0]-start_pos[0]) + abs(f[1]-start_pos[1]))
+            # Find closest food using Manhattan distance
+            closest_food = min(all_food, key=lambda f: self.manhattan_distance(start_pos, f))
             
             grid_size = percept['grid_size']
             walls = set(percept['walls'])
@@ -143,6 +211,15 @@ class SearchAgent:
                 self.plan = self.dfs_search(start_pos, closest_food, grid_size, walls)
             elif self.active_algo == 'UCS':
                 self.plan = self.ucs_search(start_pos, closest_food, grid_size, walls)
+            elif self.active_algo == 'AStar':
+                heuristic_type = getattr(self, 'heuristic_type', 'manhattan')
+                path = self.astar_search(start_pos, closest_food, walls, grid_size, heuristic_type=heuristic_type)
+                if path:
+                    self.plan = path + ['suck']
+                elif start_pos == closest_food:
+                    self.plan = ['suck']
+                else:
+                    self.plan = []
                 
         if self.plan:
             action = self.plan.pop(0)
@@ -151,4 +228,16 @@ class SearchAgent:
             elif action == 'Left': self.current_pos = (self.current_pos[0] - 1, self.current_pos[1])
             elif action == 'Right': self.current_pos = (self.current_pos[0] + 1, self.current_pos[1])
             return action
-        return 'Stay'
+        return 'Stay'
+
+
+if __name__ == '__main__':
+    agent = SearchAgent()
+    mock_start = (0, 0)
+    mock_goal = (3, 4)
+    m_dist = agent.manhattan_distance(mock_start, mock_goal)
+    e_dist = agent.euclidean_distance(mock_start, mock_goal)
+    print("=== Testing Checkpoint (Step 1.1) ===")
+    print(f"Mock Start: {mock_start}, Mock Goal: {mock_goal}")
+    print(f"Manhattan Distance: {m_dist} (type: {type(m_dist).__name__})")
+    print(f"Euclidean Distance: {e_dist} (type: {type(e_dist).__name__})")

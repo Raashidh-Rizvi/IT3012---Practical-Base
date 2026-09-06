@@ -68,6 +68,7 @@ class VisualGridHuntGame:
             'grid_size': (self.width, self.height),
             'walls': list(self.walls),
             'all_food': list(self.food_positions),
+            'remaining_food': len(self.food_positions),
             'agent_pos': tuple(self.agent_pos)
         }
 
@@ -248,7 +249,7 @@ if __name__ == "__main__":
     # Choose which agent to run here:
     # agent = SimpleReflexAgent() 
     # agent = ModelBasedAgent()
-    agent = SearchAgent()
+    agent = SearchAgent(algo='AStar', heuristic='manhattan')
 
     # Try a larger grid size like 12x12 with 15 food and 3 opponents!
     app = GridGameGUI(root, agent=agent, width=12, height=12, num_food=15, num_opponents=0)
